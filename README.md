@@ -1,96 +1,272 @@
-# Pinterest board -> 6-page PDF
+\# Pinterest Board to PDF
 
-Output is `board_6pages.pdf` (A4 by default). DOCX is not produced.
-Download only boards you are allowed to copy: Pinterest's terms restrict automated
-collection, and pins usually belong to their creators.
 
-## Setup (Python 3.10+)
-macOS / Linux:
 
-    cd pinterest_board_pack
-    python3 -m venv .venv && source .venv/bin/activate
-    pip install -r requirements.txt
-    python -m playwright install chromium     # Linux: add --with-deps
+Turn a Pinterest board into a tidy 6-page PDF. Images are never stretched or cropped.
 
-Windows (PowerShell):
 
-    cd pinterest_board_pack
-    py -m venv .venv; .\.venv\Scripts\Activate.ps1
-    pip install -r requirements.txt
-    python -m playwright install chromium
 
-## Run
+\- Downloads the best available resolution of each pin, with retries and resume
 
-    python fetch_pins.py "https://www.pinterest.com/USER/BOARD/"
-    python build_doc.py
-    python verify.py
+\- Works from a list of image links collected in your own browser
 
-Re-running `fetch_pins.py` resumes: verified files are kept and failures retried.
-`--refresh` re-downloads everything. `--prune` drops pins that this run did not see
-(use it after removing pins from the board). Use one folder per board (`--workdir`,
-passed to all three scripts).
+\- Skips byte-identical duplicates, tiny images and blank placeholders
 
-## Defaults
-- One image per pin. `--carousel all` takes every carousel slide.
-- Video pins contribute their still cover. Multi-page story pins contribute their cover.
-- Board sections are visited when Pinterest lists them.
-- Identical files (SHA-256) are counted once. Visually similar re-encodes are NOT merged.
-- Rejected from the PDF: shortest side under 150 px (`--min-side`), flat/blank images.
-- Watermarks are not detected automatically. List unwanted pin IDs in `exclude.txt`
-  and run `python build_doc.py --exclude exclude.txt`.
-- Pages are balanced: 117 = 20, 20, 20, 19, 19, 19. Rows are justified, never stretched
-  or cropped. Very tall pins therefore appear narrow.
+\- Checks image count, file integrity and page layout before you share anything
 
-## When the count is not 117
-`build_doc.py` writes nothing and exits with code 2. Read the rejected list, then fix it,
-or accept the real count:
 
-    python build_doc.py --allow-count-mismatch
-    python verify.py --target 115          # the count you accepted
 
-With more than 117 usable images, accepting includes all of them on 6 pages.
-`verify.py --expected-ids ids.txt` names exactly which pin IDs are missing or extra.
+\*\*Needs:\*\* Python 3.12 or 3.13 (standard build, not free-threaded), Chrome or Edge,
 
-## When Pinterest blocks you
-Try in this order.
+and a board with at least 6 images.
 
-1. Saved login (recommended; also needed for secret boards):
 
-       python fetch_pins.py "BOARD_URL" --login
 
-   Log in by hand, wait for the board, press Enter. `storage_state.json` is reused.
-   It is equivalent to your password: do not share it. Add `--headed` to watch.
-2. Cookie export (`cookies.txt` or JSON from a browser extension you trust):
+\## 1. Install
 
-       python fetch_pins.py "BOARD_URL" --cookies cookies.txt
 
-3. HAR capture. In Chrome/Edge: DevTools > Network > tick "Preserve log", reload the
-   board, scroll slowly to the end of the board (open each section too), then
-   "Export HAR" (the sanitised export is enough; response content must be included).
 
-       python fetch_pins.py "BOARD_URL" --har board.har
+\*\*Windows (PowerShell)\*\*, inside the project folder:
 
-4. URL list, one `pin_id,https://i.pinimg.com/...` per line:
 
-       python fetch_pins.py --urls-file urls.txt
 
-For boards you own, Pinterest's official API is the sanctioned route; export its
-image URLs into the URL-list format.
+```powershell
 
-### Edge cases
-| Symptom | Cause | Action |
+py -3.13 -m venv .venv
+
+.\\.venv\\Scripts\\Activate.ps1
+
+python -m pip install --only-binary=:all: -r requirements.txt
+
+```
+
+
+
+\*\*macOS / Linux\*\*
+
+
+
+```bash
+
+python3 -m venv .venv
+
+source .venv/bin/activate
+
+python -m pip install -r requirements.txt
+
+```
+
+
+
+If PowerShell blocks `Activate.ps1`, skip it and type `.\\.venv\\Scripts\\python.exe`
+
+wherever this guide says `python`.
+
+
+
+\## 2. Collect the image links
+
+
+
+1\. Open your board in Chrome or Edge, signed in, scrolled to the top.
+
+2\. Press `Ctrl+Shift+J` (macOS: `Cmd+Option+J`) to open the Console.
+
+3\. Paste the script below and press Enter. If pasting is blocked, type
+
+&#x20;  `allow pasting` first. `undefined` is the expected reply.
+
+4\. Scroll \*\*slowly\*\* to the end of the board's own pins. The tab title shows the count.
+
+5\. Type `savePins()` and press Enter. `urls.txt` downloads.
+
+
+
+```js
+
+(() => {
+
+&#x20; const found = new Map();
+
+&#x20; const grab = () => {
+
+&#x20;   const feed = document.querySelector('\[data-test-id="board-feed"]');
+
+&#x20;   const more = \[...document.querySelectorAll('h2,h3')].find(h => /more ideas|more like this/i.test(h.textContent));
+
+&#x20;   const limit = more ? more.getBoundingClientRect().top : Infinity;
+
+&#x20;   (feed || document).querySelectorAll('a\[href\*="/pin/"] img').forEach(img => {
+
+&#x20;     if (!img.src.includes('i.pinimg.com')) return;
+
+&#x20;     if (!feed \&\& img.getBoundingClientRect().top > limit) return;
+
+&#x20;     const id = img.closest('a').getAttribute('href').split('/pin/')\[1].split('/')\[0];
+
+&#x20;     found.set(id, img.src);
+
+&#x20;   });
+
+&#x20;   document.title = found.size + ' pins';
+
+&#x20; };
+
+&#x20; const timer = setInterval(grab, 400);
+
+&#x20; window.savePins = () => {
+
+&#x20;   clearInterval(timer); grab();
+
+&#x20;   const a = document.createElement('a');
+
+&#x20;   a.href = URL.createObjectURL(new Blob(\[\[...found].map((\[k, v]) => k + ',' + v).join('\\n')]));
+
+&#x20;   a.download = 'urls.txt';
+
+&#x20;   a.click();
+
+&#x20; };
+
+})();
+
+```
+
+
+
+Only paste code into the Console after reading it. This script reads the pin images on
+
+the page and saves their links to a file on your computer.
+
+
+
+\*\*Board sections:\*\* repeat these steps in each section, then combine the text files.
+
+
+
+\## 3. Build the PDF
+
+
+
+Move `urls.txt` into the project folder. Replace `N` with your board's image count.
+
+
+
+```bash
+
+python fetch\_pins.py --urls-file urls.txt --expected-count N
+
+python build\_doc.py --target N
+
+python verify.py --target N
+
+```
+
+
+
+You get `board\_6pages.pdf`, plus page previews in `renders/`. Look through them to
+
+confirm every picture belongs to your board.
+
+
+
+If the usable count differs from `N`, `build\_doc.py` writes nothing and lists what it
+
+rejected. Collect the links again, or rerun it with `--allow-count-mismatch` and give
+
+`verify.py` the count you accepted.
+
+
+
+\## More than one board
+
+
+
+Use a separate folder for each, or earlier downloads get mixed into the new PDF:
+
+
+
+```bash
+
+python fetch\_pins.py --urls-file travel.txt --workdir boards/travel
+
+python build\_doc.py --workdir boards/travel --target N
+
+python verify.py --workdir boards/travel --target N
+
+```
+
+
+
+\## Options
+
+
+
+| Option | Script | Effect |
+
 |---|---|---|
-| No pins collected | Login wall, secret board, site change | 1, then 3 |
-| Count stops far short | Scroll throttled when logged out | 1, or `--scroll-pause 2.5` |
-| HTTP 429 | Rate limit | Wait, `--workers 2`, re-run |
-| 403 on `originals` | That variant or extension is unavailable | Automatic fallback |
-| More images than pins | `--carousel all` | Use the default, or exclude IDs |
-| pin.it link rejected | Short link | Open it and copy the full URL |
 
-Recommendations ("More ideas") are excluded by accepting only board feed data.
+| `--page-size letter` | build | US Letter instead of A4 |
 
-## Tests
-    python tests/smoke_test.py
-    python tests/failure_test.py
+| `--no-captions` | build | Hide image numbers |
 
-They use generated images and a simulated board, not live Pinterest.
+| `--exclude file.txt` | build | Leave out the listed pin IDs |
+
+| `--min-side 100` | build | Allow smaller images (default 150 px) |
+
+| `--prune` | fetch | Drop earlier downloads missing from the new list |
+
+| `--refresh` | fetch | Download everything again |
+
+
+
+\## Troubleshooting
+
+
+
+| Problem | Fix |
+
+|---|---|
+
+| `greenlet` fails to compile | Recreate `.venv` with standard Python 3.12 or 3.13 |
+
+| `python.exe` is not recognized | `cd` into the project folder first |
+
+| Count is too low | Scroll more slowly and collect again |
+
+| Unrelated pins appear | Add their IDs to an exclude file |
+
+
+
+\## Automated mode (experimental)
+
+
+
+`fetch\_pins.py BOARD\_URL --login` drives a browser for you. It needs
+
+`python -m playwright install chromium`, and it has only been tested against a simulated
+
+board. Pinterest disallows automated access and may restrict your account.
+
+
+
+\## Limits
+
+
+
+One image per pin, video pins appear as their cover, and watermarks are not detected.
+
+Very tall images print narrow. DOCX output is not supported.
+
+
+
+\## Privacy and fair use
+
+
+
+Do not commit `urls.txt`, `manifest.json`, `build\_report.json`, `storage\_state.json`,
+
+cookies, HAR files, images or PDFs. Pins usually belong to their creators, so follow
+
+Pinterest's terms and use this for boards you are allowed to copy.
+
