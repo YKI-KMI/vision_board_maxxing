@@ -1,0 +1,9 @@
+storage_state.json
+cookies*
+*.har
+board_6pages.pdf
+urls.txt
+raw_images/
+renders/
+*.pdf
+__pycache__/

@@ -1,0 +1,5 @@
+playwright>=1.45,<2
+requests>=2.31,<3
+Pillow>=10.1
+reportlab>=4.0
+pypdfium2>=4.30
